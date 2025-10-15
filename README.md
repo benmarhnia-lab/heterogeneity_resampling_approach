@@ -13,12 +13,10 @@ This method can be run via Shiny app or as a function call in R. Please choose t
     * Download the latest repository and run the bash script (R must be installed):
     ```
     git clone https://github.com/benmarhnia-lab/heterogeneity_resampling_approach.git
-    cd Conditional-Bootstrap
+    cd heterogeneity_resampling_approach
     sh run.sh
     ```
-* function call, `thrive()`: ideal for analysis on full dataset, includes parallelization options for faster computation (located in `THRIVE.R`)
-    * See `test/case-study.Rmd` for an example
-
+    
 ## Notes
 * For developers, to help decipher the Shiny code, please see `docs.md` for a detailed description of variables. 
 * For a more user-friendly walkthrough of the Shiny app, please see `test/walkthrough.pdf`. 
