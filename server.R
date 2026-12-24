@@ -1,11 +1,8 @@
 # main server
 
 server <- function(input, output, session) {
-  # global store
-  store <- reactiveValues(
-    session_global = session,
-    log = list(as.character(Sys.time()))
-  )
+  # state shared by the modules (contents are described in docs.md)
+  store <- reactiveValues()
   
   about_tab <- about_server(id = "module_about", store)
   data_tab <- data_server(id = "module_data", store)

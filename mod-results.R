@@ -2,291 +2,135 @@
 
 results_ui <- function(id) {
   ns <- NS(id)
-  
   tabPanel(
     title = "Results",
     value = ns("tab"),
-    tagList(
-      div(
-        style = "margin-bottom: 50px;",
-        h2("Results"),
-        uiOutput(ns("plot_panel")),
-        uiOutput(ns("em_prevalence")),
-        DT::dataTableOutput(ns("em_prevalence_table")),
-        uiOutput(ns("download_em_prevalence_table")),
-        br(),
-        uiOutput(ns("regression_coefficients")),
-        DT::dataTableOutput(ns("regression_coefficients_table")),
-        uiOutput(ns("download_regression_coefficients_table")),
-        br()
-      )
-    )
+    div(style = "margin-bottom: 50px;", h2("Results"), uiOutput(ns("results")))
   )
 }
 
-
 results_server <- function(id, store) {
   moduleServer(id, function(input, output, session) {
-    ns <- NS(id)
-    
-    compute_plot_results <- reactive({
-      statistics <- store$statistics
-      ate <- store$ate
-      ate_confint <- store$ate_confint
-      prevalences <- store$prevalences
-      
-      store$em_prevalence_table <- NULL
-      store$regression_coefficients_table <- NULL
-        
-    # ranking of exposure effects by effect modifier and prevalence
-    em_prevalence_table <- statistics |>
-      arrange(desc(abs(cate))) |>
-      mutate(across(c(cate, ci_lwr, ci_upr), \(x) round(x, 3))) %>%
-      dplyr::rename(
-        "Effect Modifier" = em,
-        "Prevalence" = q,
-        "Estimate" = cate,
-        "Lower 95% CI" = ci_lwr,
-        "Upper 95% CI" = ci_upr
-      )
-    
-    em_prevalence_table["Estimate Sorter"] <- abs(em_prevalence_table["Estimate"])
-    em_prevalence_table["Lower 95% CI Sorter"] <- abs(em_prevalence_table["Lower 95% CI"])
-    em_prevalence_table["Upper 95% CI Sorter"] <- abs(em_prevalence_table["Upper 95% CI"])
-    
-    # table of regression coefficients
-    regression_coefficients_table <- statistics |>
-      group_by(em) |>
-      group_modify(~ broom::tidy(lm(cate ~ q, data = .x))) |>
-      filter(term != "(Intercept)") |>
-      select(em, estimate, p.value) |>
-      arrange(desc(abs(estimate))) %>%
-      mutate(estimate = round(estimate, 5),
-             p.value = ifelse(p.value < 0.001, "<0.001", as.character(round(p.value, 3)))) %>%
-      dplyr::rename(
-        "Effect Modifier" = em,
-        "Coefficient Estimate" = estimate,
-        "P-value" = p.value
-      )
-    
-    regression_coefficients_table["Coefficient Sorter"] <- abs(regression_coefficients_table["Coefficient Estimate"])
-    
-    store$em_prevalence_table <- em_prevalence_table
-    store$regression_coefficients_table <- regression_coefficients_table
-  
-    })
-    
-    base_plot <- reactive({
-      store$plot <- NULL
-      store$y_min <- NULL
-      store$y_max <- NULL
-      
-      y_min <- min(c(store$statistics$cate, store$ate_confint[1]))
-      y_max <- max(c(store$statistics$cate, store$ate_confint[2]))
-      plot <- ggplot() +
-        scale_x_continuous(breaks = store$prevalences, limits = c(min(store$prevalences), max(store$prevalences))) +
-        scale_y_continuous(limits = c(y_min, y_max)) + 
-        theme_bw() + 
-        labs(
-          x="Prevalence",
-          title="Exposure Effect Estimates by Prevalence",
-          color="Effect Modifier"
-        )
-      
-      if (store$estimand == "or") {
-        plot <- plot +
-          ylab("Exposure Effect (odds ratio)")
-      } else if (store$estimand == "rd") {
-        plot <- plot +
-          ylab("Exposure Effect (risk difference)")
-      } else if (store$estimand == "rr") {
-        plot <- plot +
-          ylab("Exposure Effect (risk ratio)")
-      } else {}
-      
-      store$plot <- plot
-      store$y_min <- y_min
-      store$y_max <- y_max
-    })
-    
-    output$plot_panel <- renderUI({
-      if (is.null(store$statistics)) return()
-      compute_plot_results()
-      sidebarLayout(
-        sidebarPanel(
-          uiOutput(session$ns("plot_options"))
-        ),
-        mainPanel(
-          plotlyOutput(session$ns("plot"))
-        )
-      )
-    })
-    
-    # create sidebar
-    output$plot_options <- renderUI({
-      if (is.null(store$statistics)) return()
+    ns <- session$ns
+    res <- reactive(req(store$results))
+    scale_name <- reactive(scale_labels[[res()$scale]])
+    em_label <- function(e) unname(res()$labels[e])
+
+    output$results <- renderUI({
+      if (is.null(store$results)) return(p("Run the resampling in the 'Set Parameters' tab to see results."))
+      r <- res()
+      rd <- r$scale == "rd"
       tagList(
-        p(paste0(sprintf("Observed ATE: %s with 95%% CI (%s, %s)", round(store$ate, 5), round(store$ate_confint[1], 5), round(store$ate_confint[2], 5)))),
-        checkboxInput(session$ns("show_ate"), "Show ATE on plot", value = TRUE),
-        pickerInput(session$ns("select_ems"), "Effect Modifiers: ", choices = unique(store$statistics$em), selected = unique(store$statistics$em), multiple = TRUE, options = list(`actions-box` = TRUE)),
-        hr()
+        sidebarLayout(
+          sidebarPanel(
+            p(sprintf("Average treatment effect (ATE) in the study sample (%s): %s, 95%% CI (%s, %s)", scale_name(),
+                      signif(r$ate[["estimate"]], 3), signif(r$ate[["ci_lwr"]], 3), signif(r$ate[["ci_upr"]], 3))),
+            p("The ATE corresponds to the population-level effect at the prevalence of each effect modifier observed in the study sample.
+              Its confidence interval uses robust (sandwich) standard errors."),
+            checkboxInput(ns("show_ate"), "Show ATE on plot", value = TRUE),
+            checkboxInput(ns("show_bands"), "Show 95% confidence bands", value = TRUE),
+            pickerInput(ns("select_ems"), "Effect modifiers:", choices = setNames(names(r$labels), r$labels),
+                        selected = names(r$labels), multiple = TRUE, options = list(`actions-box` = TRUE))
+          ),
+          mainPanel(plotlyOutput(ns("plot")))
+        ),
+        p(if (rd) "Lines are the second-stage linear regressions; bands are pointwise 95% bootstrap percentile intervals."
+          else "Lines are computed by mixing the stratum-specific counterfactual means, because the effect is a known nonlinear function of prevalence on this scale. Bands are pointwise 95% bootstrap percentile intervals."),
+
+        h3("Exposure Effects Ranked by Estimate"),
+        p("The ranking is descriptive. Confidence intervals are pointwise and not adjusted for multiple comparisons, and the most
+          extreme estimates may overstate the corresponding effects."),
+        DTOutput(ns("effects_table")), br(), downloadButton(ns("download_effects"), "Download"),
+
+        if (rd) tagList(
+          h3("Second-Stage Linear Regression of Exposure Effects on Prevalence"),
+          p("The slope is the change in the population-level risk difference per one percentage point increase in prevalence. The
+            intercept is the effect at 0% prevalence. Confidence intervals are from refitting the regression in each bootstrap sample.")
+        ) else tagList(
+          h3("Stratum-Specific Counterfactual Means"),
+          p("A linear second-stage regression is not reported because the effect is not linear in prevalence on this scale. The effect at
+            prevalence p is obtained by mixing these means with weights p and 1 - p within each exposure level and then taking the ratio.")
+        ),
+        DTOutput(ns("model_table")), br(), downloadButton(ns("download_model"), "Download"),
+
+        h3("Balance Diagnostics"),
+        p("Weighted prevalence of the effect modifier among exposed (p1) and unexposed (p0) units compared with the target prevalence (p),
+          as proportions. Values are maxima over the target prevalences and should be close to 0. Larger values suggest that the exposure
+          model does not balance the effect modifier."),
+        DTOutput(ns("balance_table")), br(), downloadButton(ns("download_balance"), "Download")
       )
     })
-    
-    # add to remainder of plot
+
+    colors <- reactive({
+      e <- names(res()$labels)
+      setNames(rep(c(brewer.pal(8, "Dark2"), brewer.pal(9, "Set1")), length.out = length(e)), e)
+    })
+
     output$plot <- renderPlotly({
-      if (is.null(store$statistics)) return()
-      req(!is.null(input$show_ate))
-      # req(!is.null(input$select_ems))
-      
-      base_plot()
-      p <- store$plot
-      
-      if(input$show_ate) {
-        p <- p + 
-          geom_rect(aes(
-            xmin = min(store$prevalences), xmax = max(store$prevalences),
-            ymin = store$ate_confint[1], ymax = store$ate_confint[2],
-            text = sprintf("ATE upper 95%% CI: %s\nATE lower 95%% CI: %s", round(store$ate_confint[2], 5), round(store$ate_confint[1], 5))
-          ), color = "grey", alpha = 0.2) +
-          geom_text(aes(
-            x = -5,
-            y = store$ate,
-            label = "ATE",
-            text = sprintf("ATE: %s", round(store$ate, 5))
-          )) +
-          geom_segment(aes(
-            x = 0, xend = 100,
-            y = store$ate, yend = store$ate,
-            text = sprintf("ATE: %s", round(store$ate, 5))
-          )) 
+      r <- res()
+      req(!is.null(input$show_ate), !is.null(input$show_bands))
+      p <- plot_ly()
+      for (e in intersect(names(r$labels), input$select_ems)) {
+        cv <- r$curves[r$curves$e == e, ]; pt <- r$effects[r$effects$e == e, ]
+        col <- colors()[[e]]; lab <- r$labels[[e]]
+        if (input$show_bands) p <- add_ribbons(p, x = cv$q, ymin = cv$ci_lwr, ymax = cv$ci_upr, legendgroup = e, showlegend = FALSE,
+                                               hoverinfo = "skip", line = list(width = 0), fillcolor = toRGB(col, 0.15))
+        p <- add_lines(p, x = cv$q, y = cv$fit, legendgroup = e, name = lab, line = list(color = col), hoverinfo = "skip")
+        p <- add_markers(p, x = pt$q, y = pt$estimate, legendgroup = e, showlegend = FALSE, marker = list(color = col, size = 8),
+                         text = sprintf("%s<br>Prevalence: %s%%<br>Effect: %s (%s, %s)", lab, pt$q, signif(pt$estimate, 3),
+                                        signif(pt$ci_lwr, 3), signif(pt$ci_upr, 3)), hoverinfo = "text")
       }
-      
-      if(length(input$select_ems) > 0) {
-        cls <- rep(c(brewer.pal(8,"Dark2"), 
-                     brewer.pal(10, "Paired"), 
-                     brewer.pal(12, "Set3"), 
-                     brewer.pal(8,"Set2"), 
-                     brewer.pal(9, "Set1"), 
-                     brewer.pal(8, "Accent"),  
-                     brewer.pal(9, "Pastel1"),  
-                     brewer.pal(8, "Pastel2")),4)
-        cls_names <- unique(store$statistics$em)
-        em_cols = cls[1:length(cls_names)]
-        names(em_cols) = cls_names
-        
-        selected_statistics <- store$statistics %>%
-          filter(em %in% input$select_ems)
-        
-        p <- p + 
-          geom_point(data=selected_statistics,
-                     aes(x=q, y=cate, group=em,
-                         color=em,
-                         text = sprintf("Prevalence: %s \nExposure Effect: %s \nEffect Modifier: %s", q, round(cate, 5), em))) +
-          geom_line(data=selected_statistics,
-                    aes(x=q, y=cate, group=em,
-                        color=em)) +
-          scale_color_manual(values = em_cols) + 
-          scale_alpha(guide = "none") +
-          scale_linetype_identity(guide = "none")
-      }
-      p <- ggplotly(p, tooltip = "text")
+      if (input$show_ate) p <- add_lines(p, x = c(0, 100), y = rep(r$ate[["estimate"]], 2), name = "ATE",
+                                         line = list(color = "#8c8c8c", width = 3), hoverinfo = "name+y")
+      layout(p, title = "Exposure Effect Estimates by Prevalence",
+             xaxis = list(title = "Prevalence (%)", tickvals = r$q),
+             yaxis = list(title = paste0("Exposure effect (", scale_name(), ")")))
+    })
 
-      # remove the redundant legend items
-      if (length(input$select_ems) > 0){
-        unique_em <- length(input$select_ems)
-
-        for (i in 1:unique_em) {
-          i <- if(input$show_ate) i + 3 else i
-          curr_em <- strsplit(p$x$data[[i]]$name, ",")[[1]][1]
-          for (j in seq(if(input$show_ate) unique_em + 4 else unique_em + 1, length(p$x$data))) {
-            loop_em <- strsplit(p$x$data[[j]]$name, ",")[[1]][1]
-            if (curr_em == loop_em) {
-              p$x$data[[j]]$legendgroup <- p$x$data[[i]]$legendgroup
-              p$x$data[[j]]$showlegend <- FALSE
-            }
-          }
-          p$x$data[[i]]$name <- strsplit(curr_em, "\\(")[[1]][2]
-        }
-      }
-
-      p
+    # full precision tables (downloaded); displayed tables are rounded
+    effects_data <- reactive({
+      r <- res()
+      x <- data.frame("Effect Modifier" = em_label(r$effects$e), "Prevalence" = r$effects$q, "Estimate" = r$effects$estimate,
+                      "Lower 95% CI" = r$effects$ci_lwr, "Upper 95% CI" = r$effects$ci_upr, check.names = FALSE)
+      ate <- data.frame("Average treatment effect in the study sample", NA, r$ate[["estimate"]], r$ate[["ci_lwr"]], r$ate[["ci_upr"]])
+      x <- rbind(x, setNames(ate, names(x)))
+      x <- x[order(-x$Estimate), ]
+      rownames(x) <- NULL
+      x
     })
-    
-    # show em_prevalence_table
-    output$em_prevalence <- renderUI({
-      if (is.null(store$statistics)) return()
-      else {
-        tagList(
-          h3("Exposure Effect Estimates by Prevalence and Effect Modifier")
-        )
+    model_data <- reactive({
+      r <- res()
+      if (r$scale == "rd") {
+        s <- r$second_stage
+        data.frame("Effect Modifier" = em_label(s$e),
+                   "Term" = ifelse(s$term == "intercept", "Intercept (prevalence = 0%)", "Prevalence (per 1 percentage point)"),
+                   "Estimate" = s$coefficient, "Lower 95% CI" = s$ci_lwr, "Upper 95% CI" = s$ci_upr, check.names = FALSE)
+      } else {
+        s <- r$stratum_means
+        data.frame("Effect Modifier" = em_label(s$e), "Stratum" = ifelse(s$q == 0, "Absent (0%)", "Present (100%)"),
+                   "Mean if exposed" = s$mu1, "Mean if unexposed" = s$mu0, check.names = FALSE)
       }
     })
-    
-    output$em_prevalence_table <- DT::renderDataTable(DT::datatable(
-      store$em_prevalence_table, 
-      rownames = F, 
-      options = list(
-        columnDefs = list(
-          list(orderData = 5, targets = 2),
-          list(orderData = 6, targets = 3),
-          list(orderData = 7, targets = 4),
-          list(visible = FALSE, targets = c(5, 6, 7))
-        ),
-        scrollX = T, 
-        scrollY = "200px"
-      )
-    ))
-    
-    # download em_prevalence_table
-    output$download_em_prevalence_table <- renderUI({
-      if (is.null(store$em_prevalence_table)) return()
-      downloadButton(ns("download_em_prevalence_table_button"), "Download")
-      downloadHandler(
-        filename = function() {"em_prevalence_table.csv"},
-        content = function(fname) {
-          write.csv(store$em_prevalence_table, fname)
-        }
-      )
+    balance_data <- reactive({
+      b <- res()$balance
+      data.frame("Effect Modifier" = em_label(b$e), "Max |p1 - p0|" = b$max_abs_p1_minus_p0,
+                 "Max |p1 - p|" = b$max_abs_p1_minus_target, "Max |p0 - p|" = b$max_abs_p0_minus_target, check.names = FALSE)
     })
-    
-    # show regression_coefficients_table
-    output$regression_coefficients <- renderUI({
-      if (is.null(store$regression_coefficients_table)) return()
-      tagList(
-        h3("Linear Regression Coefficients of CATEs on Prevalence by Effect Modifier")
-      )
-    })
-    
-    output$regression_coefficients_table <- DT::renderDataTable(DT::datatable(
-      store$regression_coefficients_table, 
-      rownames = F, 
-      options=list(
-        columnDefs = list(
-          list(orderData = 3, targets = 1),
-          list(visible = FALSE, targets = 3)
-        ),
-        scrollX=T, 
-        scrollY="200px",
-        rowCallback = JS(
-         "function (row, data, displayNum, displayIndex, dataIndex) {",
-         "var row_name = 'This value means that a one unit increase in the prevalence of ' + data[0] + ' changes the CATE by ' + data[1] + '.';",
-         "$(row).find('td').attr('title', row_name);",
-         "}"
-        )
-      )
-    ))
-    
-    # download regression_coefficients_table
-    output$download_regression_coefficients_table <- renderUI({
-      if (is.null(store$regression_coefficients_table)) return()
-      downloadButton(ns("download_regression_coefficients_table_button"), "Download")
-      downloadHandler(
-        filename = function() {"regression_coefficients_table.csv"},
-        content = function(fname) {
-          write.csv(store$regression_coefficients_table, fname)
-        }
-      )
-    })
+
+    show_table <- function(x, cols, digits, signif = FALSE) {
+      d <- datatable(x, rownames = FALSE, options = list(paging = FALSE, searching = FALSE, info = FALSE, scrollX = TRUE, scrollY = "420px", scrollCollapse = TRUE))
+      if (signif) formatSignif(d, cols, digits) else formatRound(d, cols, digits)
+    }
+    output$effects_table <- renderDT(show_table(effects_data(), 3:5, 3))
+    output$model_table <- renderDT(if (res()$scale == "rd") show_table(model_data(), 3:5, 5) else show_table(model_data(), 3:4, 4))
+    output$balance_table <- renderDT(show_table(balance_data(), 2:4, 2, signif = TRUE))
+
+    download <- function(name, data) downloadHandler(
+      filename = function() paste0(name, ".csv"),
+      content = function(file) write.csv(data(), file, row.names = FALSE, na = "")
+    )
+    output$download_effects <- download("exposure_effects", effects_data)
+    output$download_model <- download("second_stage_or_stratum_means", model_data)
+    output$download_balance <- download("balance_diagnostics", balance_data)
   })
 }

@@ -1,38 +1,25 @@
-# load libraries
+# packages
 library(shiny)
-library(DT)
-library(tidyverse)
-library(WeightIt) # ipw package
-library(sandwich) # robust standard errors for ATE CI
-library(lmtest)
-library(boot) # bootstrap DR ATE CI
-library(plotly)
-library(bslib) # use bootstrap themes
-library(shinyWidgets)
-library(shinyFeedback)
-library(thematic)
-library(RColorBrewer)
+library(bslib)          # bootstrap theme
+library(shinyWidgets)   # pickerInput
+library(shinyFeedback)  # input validation messages
+library(shinyjs)        # reset the file input
+library(DT)             # tables
+library(plotly)         # interactive plot
+library(RColorBrewer)   # effect modifier colors
+library(future)         # run the bootstrap in a background process
 library(promises)
-library(future)
-library(ipc)
-library(shinyjs)
-library(data.table)
-plan(multisession) # try multicore and specify number of workers (does this not matter once we hit plan(cluster) in the bootstrap?)
-# registerDoFuture()
-# handlers(global = TRUE)
-# handlers("cli")
+library(ipc)            # progress bar and cancellation for the background process
 
-# source modules
+plan(multisession)
+
+# estimation functions (shared with case_study/case_study.R), helpers, and modules
+source("R/estimators.R")
+source("helper-functions.R")
 source("mod-about.R")
 source("mod-data.R")
 source("mod-bootstrap.R")
 source("mod-results.R")
-source("helper-functions.R")
 
-# options
-options(shiny.maxRequestSize = 30*1024^2) # allow for larger files to be uploaded
-options(shiny.reactlog = TRUE) # view dependency tree
-options(future.globals.maxSize = 8000*1024^2) # future env needs larger memory
-options(shiny.fullstacktrace = TRUE) # debug
-# options(future.debug = FALSE) # debug future
-# options(progressr.enable = TRUE) # enable interactive session
+options(shiny.maxRequestSize = 30 * 1024^2)      # allow uploads up to 30 MB
+options(future.globals.maxSize = 1000 * 1024^2)  # data passed to the background process
