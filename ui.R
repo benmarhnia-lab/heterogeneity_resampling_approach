@@ -1,15 +1,16 @@
 # main UI
 
 ui <- htmltools::tagQuery(navbarPage(
-  title = "Transparent Inference of Heterogeneity Through Resampling",
+  title = "From Subgroups to Population Composition: A Transportability Approach to Effect Heterogeneity",
   id = "navbar",
   theme = bs_theme(bootswatch = "zephyr", version = 5),
   collapsible = TRUE,
   padding = 10,
   
   tags$head(
-    tags$style(HTML("div.container-fluid { width: 97%; } h3 { padding-top: 40px; }"))
-    # tags$link(rel = "stylesheet", type = "text/css", href = "style.css")
+    tags$style(HTML("div.container-fluid { width: 97%; } h3 { padding-top: 40px; }
+                    .navbar .navbar-brand, .navbar .nav-link { color: #fff !important; }
+                    .navbar .navbar-brand { font-size: 0.95rem; white-space: normal; }"))
   ),
   
   about_ui(id = "module_about"),

@@ -1,0 +1,15 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+.DS_Store
+*.Rproj
+rsconnect/
+
+# study data and results are never committed (DHS terms of use)
+*.RData
+*.rds
+data/*
+!data/toy_data.csv
+!data/make_toy_data.R
+case_study/output/

@@ -1,101 +1,37 @@
-# verify if variable is binary (numeric or text)
-check_binary <- function(column) {
-  if (length(unique(na.omit(column))) == 2) {
-    return(T)
-  }
-  else return(F)
+# helper functions for the Shiny app (estimation functions are in R/estimators.R)
+
+# exactly two distinct non-missing values
+check_binary <- function(x) length(unique(na.omit(x))) == 2
+
+# binary and coded 0/1
+check_binary_numeric <- function(x) check_binary(x) && all(na.omit(x) %in% c(0, 1))
+
+# recode a binary variable to 0/1, where `level` (as text) is coded 1
+recode_binary <- function(x, level) ifelse(is.na(x), NA, as.numeric(as.character(x) == level))
+
+# level of a binary variable coded 1: "1" for 0/1 variables, otherwise the last level in sorted order
+default_level <- function(x) as.character(max(sort(unique(na.omit(x)))))
+
+variable_type <- function(x) {
+  if (check_binary(x)) return("binary")
+  if (is.numeric(x)) return("numeric")
+  "categorical"
 }
 
-# verify if variable is binary numeric (assuming variable is binary)
-check_binary_numeric <- function(column) {
-  if (all(sort(unique(na.omit(column))) == c(0, 1))) {
-    return(T)
-  }
-  else return(F)
-}
-
-# verify if variable is continuous (numeric, binary inclusive)
-check_continuous <- function(column) {
-  if (inherits(column, c("numeric", "integer", "complex", "double", "logical"))) {
-    return(T)
-  }
-  else return(F)
-}
-
-# verify if variable is continuous (binary exclusive)
-check_decimal <- function(column) {
-  unique_values <- unique(na.omit(column))
-  any_decimal <- sapply(unique_values, function(x) {x == round(x)})
-  return(!all(any_decimal))
-}
-
-# traditional quantile values
-trad_prevalences <- c(
-  "Median: 0, 50, 100" = "0, 50, 100",
-  "Tertile: 0, 33.33, 66.66, 100" = "0, 33.33, 66.66, 100",
-  "Quartile: 0, 25, 50, 75, 100" = "0, 25, 50, 75, 100",
-  "Quintile: 0, 20, 40, 60, 80, 100" = "0, 20, 40, 60, 80, 100",
-  "Decile: 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100" = "0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100"
+# target prevalence grids (%)
+prevalence_grids <- c(
+  "50 percentage point increments: 0, 50, 100" = "0, 50, 100",
+  "25 percentage point increments: 0, 25, 50, 75, 100" = "0, 25, 50, 75, 100",
+  "20 percentage point increments: 0, 20, 40, 60, 80, 100" = "0, 20, 40, 60, 80, 100",
+  "10 percentage point increments: 0, 10, ..., 100" = paste(seq(0, 100, 10), collapse = ", ")
 )
 
-# calculate IP weights (unstabilized or stabilized, full or subset)
-ipweights <- function(dataset, covariates, exposure, stabilize=T) {
-  testform <- reformulate(names(covariates), exposure)
-  w.out <- weightit(testform, data=dataset, method="glm", estimand="ATE", stabilize=stabilize)
-  return(w.out$weights)
+# parse a comma-separated prevalence grid. 0 and 100 are always included because the effects at these
+# prevalences are the stratum-specific effects that determine the effect at every other prevalence.
+parse_prevalences <- function(text) {
+  q <- suppressWarnings(as.numeric(trimws(strsplit(text, ",")[[1]])))
+  if (!length(q) || anyNA(q) || any(q < 0 | q > 100)) return(NULL)
+  sort(unique(c(0, q, 100)))
 }
 
-# estimate ATE using specified method
-estimate_ate <- function(data, y, z, X, estimand, family, propensity) {
-    
-    model <- glm(y ~ z + as.matrix(X), family=family, weights=propensity)
-    
-    if (estimand == "or") {
-      ate <- exp(model$coefficients["z"])
-      ate_confint <- exp(confint(model, parm = "z"))
-    } else if (estimand == "rd") {
-      ate <- model$coefficients["z"]
-      ate_confint <- coefci(model, parm = "z", vcov = sandwich)
-    } else if (estimand == "rr") {
-      ate <- exp(model$coefficients["z"])
-      ate_confint <- exp(coefci(model, parm = "z", vcov = sandwich))
-    } else {}
-    
-  return(c(ate, ate_confint))
-}
-
-# estimate CATE using specified method
-estimate_cate <- function(b_data, y, z, em, q, estimand, family, propensity) {
-    
-    ind1 <- sample(1:nrow(b_data), size = round(q/100*nrow(b_data)), replace = F)
-    
-    r_data <- b_data %>%
-        mutate(!!em := ifelse(row_number() %in% ind1, 1, 0),
-               R = 0) %>%
-        bind_rows(., b_data)
-    
-    iosw_mod <- glm(as.formula(paste("R ~", em)), family = binomial, data = r_data)
-    iosw <- ifelse(r_data$R == 1, (1 - iosw_mod$fitted.values)/iosw_mod$fitted.values * length(which(r_data$R==1))/length(which(r_data$R==0)), 0)
-    iosw <- iosw[iosw != 0]
-    
-    model <- glm(y ~ z, family = family, weights = propensity*iosw)
-    cate <- model$coefficients[2]
-    
-    if (estimand == "or" | estimand == "rr") {
-        cate <- exp(cate)
-    } else {}
-    
-  return(cate)
-}
-
-# create matrix of covariates that doesn't include specified candidate effect modifier (local function for conditional bootstrap method)
-generate_adj_X <- function(em, X, P) {
-    curr_em <- str_split(em, ":")[[1]]
-    ind_rep_em <- which(c(paste0(names(P), "_1"), paste0(names(P), "_0"), names(P)) %in% curr_em) %% ncol(P)
-    ind_rep_em <- ifelse(ind_rep_em == 0, ind_rep_em + ncol(P), ind_rep_em)
-    
-    adj_X <- X %>%
-        dplyr::select(-any_of(names(P)[ind_rep_em]))
-    
-    return(adj_X)
-}
+scale_labels <- c(rd = "risk difference", rr = "risk ratio", or = "odds ratio")
